@@ -3,3 +3,4 @@ node_modules
 .prompts
 *.tsbuildinfo
 .env.local
+.DS_Store

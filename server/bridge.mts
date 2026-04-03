@@ -8,6 +8,7 @@ import { spawn, execSync } from "child_process";
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const QUIZ_DIR = process.env.QUIZ_DIR || resolve(__dirname, "../../scaleshot/packages/frontend");
 const QUIZ_PAGE = process.env.QUIZ_PAGE || resolve(QUIZ_DIR, "src/routes/-quiz/steps.tsx");
+const PAYWALL_PAGE = process.env.PAYWALL_PAGE || resolve(QUIZ_DIR, "src/routes/-quiz/paywall-step.tsx");
 const PROMPTS_DIR = resolve(__dirname, "../.prompts");
 const PORT = 3003;
 
@@ -145,15 +146,19 @@ wss.on("connection", (ws) => {
       }
 
       if (msg.type === "prompt") {
-        console.log(`[bridge] Prompt for step ${msg.stepIndex} (${msg.stepId}): ${msg.prompt}`);
+        const isPaywall = msg.target === "paywall";
+        const targetFile = isPaywall ? PAYWALL_PAGE : QUIZ_PAGE;
+        console.log(`[bridge] Prompt for ${isPaywall ? "paywall" : `step ${msg.stepIndex}`} (${msg.stepId}): ${msg.prompt}`);
 
-        // Read the current quiz source for context
-        const quizSource = await readFile(QUIZ_PAGE, "utf-8");
+        // Read the current source for context
+        const source = await readFile(targetFile, "utf-8");
 
-        // Build a structured prompt file
+        // Build a structured prompt
         const timestamp = Date.now();
         const promptFile = resolve(PROMPTS_DIR, `prompt-${timestamp}.md`);
-        const structuredPrompt = buildPrompt(msg, quizSource);
+        const structuredPrompt = isPaywall
+          ? buildPaywallPrompt(msg, source)
+          : buildPrompt(msg, source);
 
         await writeFile(promptFile, structuredPrompt);
         console.log(`[bridge] Wrote prompt to ${promptFile}`);
@@ -169,7 +174,7 @@ wss.on("connection", (ws) => {
           message: isProcessing ? `Queued (${promptQueue.length + 1} in line)` : "Claude is working...",
         });
 
-        enqueuePrompt({ msg, quizSource, structuredPrompt });
+        enqueuePrompt({ msg, quizSource: source, structuredPrompt });
       }
     } catch (err) {
       console.error("[bridge] Error processing message:", err);
@@ -234,6 +239,34 @@ If the request involves styling or component behavior changes, look at the step 
 `;
 }
 
+function buildPaywallPrompt(
+  msg: { prompt: string },
+  paywallSource: string
+): string {
+  const relPath = PAYWALL_PAGE.replace(QUIZ_DIR + "/", "");
+
+  return `# UltraWall Edit Request
+
+## Target
+- **File**: \`${relPath}\`
+- **Component**: PaywallStepView
+
+## User Request
+${msg.prompt}
+
+## Current Source
+\`\`\`typescript
+${paywallSource}
+\`\`\`
+
+## Instructions
+Edit the paywall component in \`${relPath}\` according to the user request above.
+This file contains the PaywallStepView component and all its sub-components (CheckoutForm, CountdownBar, TrustRow, FAQSection, etc.), plan definitions (PLANS), testimonials, and FAQ content.
+Only modify what the user asked for. Preserve existing functionality unless explicitly asked to change it.
+You may also read and modify other files in the same directory (e.g. step-views.tsx, types.ts) if the change requires it.
+`;
+}
+
 function extractStepSource(source: string, stepIndex: number): string {
   // Find the steps array and extract the specific step object
   const marker = "const steps: Step[] = [";
@@ -284,8 +317,8 @@ let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 watch(QUIZ_PAGE, () => {
   if (debounceTimer) clearTimeout(debounceTimer);
   debounceTimer = setTimeout(() => {
-    console.log("[bridge] quiz-funnel page.tsx changed, notifying clients");
-    broadcast({ type: "file-changed" });
+    console.log("[bridge] steps.tsx changed, notifying clients");
+    broadcast({ type: "file-changed", target: "steps" });
 
     // Also re-read and check for step count changes
     readFile(QUIZ_PAGE, "utf-8").then((source) => {
@@ -346,6 +379,23 @@ function parseStepMetadata(source: string): Array<{ index: number; id: string; t
   }
 
   return steps.length > 0 ? steps : null;
+}
+
+// --- Paywall File Watcher ---
+
+let paywallDebounce: ReturnType<typeof setTimeout> | null = null;
+
+try {
+  watch(PAYWALL_PAGE, () => {
+    if (paywallDebounce) clearTimeout(paywallDebounce);
+    paywallDebounce = setTimeout(() => {
+      console.log("[bridge] paywall-step.tsx changed, notifying clients");
+      broadcast({ type: "file-changed", target: "paywall" });
+    }, 300);
+  });
+  console.log(`[bridge] Watching ${PAYWALL_PAGE} for changes`);
+} catch {
+  console.warn(`[bridge] Could not watch ${PAYWALL_PAGE}`);
 }
 
 console.log(`[bridge] Watching ${QUIZ_PAGE} for changes`);
