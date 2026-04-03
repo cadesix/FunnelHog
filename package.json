@@ -1,0 +1,30 @@
+{
+  "name": "funnel-builder",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "npm run dev:bridge & npm run dev:ui",
+    "dev:ui": "next dev -p 3004",
+    "dev:bridge": "node --experimental-strip-types server/bridge.mts",
+    "build": "next build",
+    "start": "next start -p 3004",
+    "lint": "eslint"
+  },
+  "dependencies": {
+    "next": "16.2.0",
+    "react": "19.2.4",
+    "react-dom": "19.2.4",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4",
+    "@types/node": "^20",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "@types/ws": "^8",
+    "eslint": "^9",
+    "eslint-config-next": "16.2.0",
+    "tailwindcss": "^4",
+    "typescript": "^5"
+  }
+}
