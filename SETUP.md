@@ -1,33 +1,93 @@
-# Funnel Builder
+# FunnelHog
 
-Visual editor for ScaleShot quiz funnels. Renders each quiz step in a phone-frame iframe and lets you edit steps via Claude Code.
+Visual editor for ScaleShot quiz funnels and paywall. Edit quiz steps and paywall copy/layout via Claude Code with live phone-frame previews.
 
 ## Prerequisites
 
 - **Node.js** 18+
-- **Claude Code CLI** (`npm install -g @anthropic-ai/claude-code`)
-- The **scaleshot** repo cloned as a sibling directory, with its frontend dev server running
+- **Claude Code CLI** — `npm install -g @anthropic-ai/claude-code`
+- **ScaleShot repo** cloned at `~/Desktop/scaleshot` (sibling directory)
 
-## Quick Start
+## Setup
+
+### 1. Install FunnelHog
 
 ```bash
-cd FunnelBuilder
+cd ~/Desktop/FunnelHog
 npm install
+```
+
+### 2. Install & run the ScaleShot frontend
+
+FunnelHog embeds the ScaleShot quiz in iframes, so the frontend dev server must be running.
+
+```bash
+cd ~/Desktop/scaleshot
+pnpm install                   # if not already installed
+pnpm --filter frontend dev     # starts on port 3021 (configured in .env)
+```
+
+Make sure the ScaleShot frontend is on a branch that includes the `preview` query param support (e.g. `cje/funnel-builder-preview`). This allows FunnelHog to render individual quiz steps in isolation without auth/paywall guards.
+
+### 3. Start FunnelHog
+
+```bash
+cd ~/Desktop/FunnelHog
 npm run dev
 ```
 
-This starts both:
-- **Funnel Builder UI** at http://localhost:3004
-- **Bridge WebSocket server** at ws://localhost:3003
+This starts both services with a single command:
+- **FunnelHog UI** — http://localhost:3004
+- **Bridge server** — ws://localhost:3003
 
-In a separate terminal, start the scaleshot frontend (default: http://localhost:3021).
+### 4. Verify
+
+1. Open http://localhost:3004
+2. Top-right should show a green **Bridge** dot
+3. Step previews should render in the phone frames
+4. The branch badge in the header shows which git branch Claude will edit
+
+## Apps
+
+FunnelHog has two tabs:
+
+### FunnelHog (Quiz Editor)
+- Displays all quiz steps as scrollable phone-frame previews
+- Click a step to open the editing sidebar
+- Send a prompt to have Claude edit that step in `steps.tsx`
+- Previews auto-refresh when the file changes
+
+### UltraWall (Paywall Editor)
+- Full-size phone preview of the paywall screen
+- Persistent chat sidebar for iterating on paywall copy, pricing, testimonials, FAQ, layout
+- Claude edits `paywall-step.tsx` directly
+
+Both tabs share the same prompt queue — only one Claude process runs at a time.
+
+## Architecture
+
+```
+FunnelHog/                         ScaleShot repo
+├── src/app/page.tsx  ──iframe──►  /quiz?preview=true&step=N
+├── server/bridge.mts ──watches──► src/routes/-quiz/steps.tsx
+│                     ──watches──► src/routes/-quiz/paywall-step.tsx
+│                     ──spawns──►  claude CLI (edits files)
+```
+
+The bridge server:
+1. Parses step metadata from `steps.tsx` on startup
+2. Watches both `steps.tsx` and `paywall-step.tsx` for changes
+3. Queues prompts and spawns `claude -p` to make edits
+4. Streams Claude's output back to the UI in real time
+5. Broadcasts file-change events so previews auto-refresh
 
 ## Configuration
 
-By default the bridge looks for the scaleshot repo at `../../scaleshot/packages/frontend` (relative to `server/`). Override via env vars:
+The bridge defaults to looking for the ScaleShot repo at `../../scaleshot/packages/frontend` relative to `server/`. Override with env vars:
 
 ```bash
-QUIZ_DIR=/path/to/frontend npm run dev
+# Point at a different repo location
+QUIZ_DIR=/path/to/scaleshot/packages/frontend npm run dev
 ```
 
 To change the quiz app origin for iframes, create `.env.local`:
@@ -36,12 +96,13 @@ To change the quiz app origin for iframes, create `.env.local`:
 NEXT_PUBLIC_QUIZ_ORIGIN=http://localhost:3021
 ```
 
-## Services
+## Services & Ports
 
-| Service        | Port | Description                           |
-| -------------- | ---- | ------------------------------------- |
-| Funnel Builder | 3004 | Next.js UI with step previews         |
-| Bridge Server  | 3003 | WebSocket bridge + Claude CLI spawner |
+| Service          | Port | Description                                  |
+| ---------------- | ---- | -------------------------------------------- |
+| FunnelHog UI     | 3004 | Next.js dashboard with previews + chat       |
+| Bridge Server    | 3003 | WebSocket bridge, file watcher, Claude spawner |
+| ScaleShot Frontend | 3021 | Quiz app (run separately from scaleshot repo) |
 
 ## Scripts
 
@@ -52,10 +113,9 @@ NEXT_PUBLIC_QUIZ_ORIGIN=http://localhost:3021
 | `npm run dev:bridge` | Starts only the bridge server     |
 | `npm run build`      | Production build                  |
 
-## How It Works
+## Troubleshooting
 
-1. **Bridge** watches the target `steps.tsx` for changes and parses step metadata
-2. **Funnel Builder** embeds the quiz app in iframes (`/quiz?preview=true&step=N`) and shows an editing sidebar
-3. When you send a prompt, the bridge queues it and spawns `claude -p` to edit the step file
-4. Claude's output streams back to the UI in real time
-5. When the file changes, all iframe previews auto-refresh
+- **Iframes show blank/broken** — Make sure the ScaleShot frontend is running on the expected port and the branch has preview mode support
+- **"fetch failed" in paywall preview** — The paywall uses a client-only wrapper in preview mode to avoid SSR API calls. If you still see this, the ScaleShot frontend may need a restart
+- **Bridge disconnected** — Check that nothing else is using port 3003
+- **Claude edits wrong branch** — Check the branch badge in the header. The bridge edits whatever branch is checked out in the ScaleShot repo
